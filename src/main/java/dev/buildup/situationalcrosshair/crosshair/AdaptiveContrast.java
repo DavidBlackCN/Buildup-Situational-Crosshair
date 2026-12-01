@@ -10,7 +10,7 @@ public final class AdaptiveContrast {
     static { for (int i = 0; i < LINEAR.length; i++) LINEAR[i] = linear(i); }
     private boolean initialized, dark;
     private double filtered;
-    private long lastTime, candidateSince = -1, surfaceSince;
+    private long lastTime, candidateSince = -1, candidateDelay, surfaceSince;
     private Object surface;
 
     public int accept(double luminance, long now, Object surfaceKey) {
@@ -21,7 +21,7 @@ public final class AdaptiveContrast {
             filtered = luminance;
             lastTime = surfaceSince = now;
             surface = surfaceKey;
-            dark = luminance >= 0.19;
+            dark = luminance >= darkThreshold(surfaceKey);
         } else {
             long elapsed = Math.clamp(now - lastTime, 0, 500_000_000L);
             lastTime = now;
@@ -29,15 +29,27 @@ public final class AdaptiveContrast {
                 surface = surfaceKey;
                 surfaceSince = now;
             }
-            filtered += (luminance - filtered) * (1 - Math.exp(-elapsed / 160_000_000.0));
-            // Hold the selected tone on the same block face/entity. Texture texels are not new scenes.
-            // Allow time to settle on a newly acquired surface, then switch only for sustained extremes.
-            boolean anchored = surface != null && now - surfaceSince >= 400_000_000L;
-            boolean switchTone = dark ? filtered < (anchored ? 0.04 : 0.17)
-                    : filtered > (anchored ? 0.55 : 0.22);
+            boolean extreme = dark ? luminance <= 0.015 : luminance >= 0.85;
+            boolean settledSurface = surface != null && now - surfaceSince >= 400_000_000L;
+            double smoothing = extreme || now - surfaceSince < 400_000_000L
+                    ? 80_000_000.0 : 160_000_000.0;
+            filtered += (luminance - filtered) * (1 - Math.exp(-elapsed / smoothing));
+            // Prefer light, especially without a nearby hit. MISS includes distant terrain,
+            // so sustained bright snow can still select dark; it is not a sky classification.
+            boolean switchTone = dark ? filtered < (surface == null ? 0.65 : 0.23)
+                    : filtered > darkThreshold(surface);
             if (switchTone) {
-                if (candidateSince < 0) candidateSince = now;
-                if (now - candidateSince >= (anchored ? 350_000_000L : 150_000_000L)) {
+                long delay = extreme ? 100_000_000L : settledSurface ? 700_000_000L
+                        : surface == null && !dark ? 300_000_000L : 150_000_000L;
+                if (candidateSince < 0) {
+                    candidateSince = now;
+                    candidateDelay = delay;
+                } else {
+                    // Settling must never postpone an adaptation already in progress.
+                    // A new target or severe loss of visibility may shorten the wait.
+                    candidateDelay = Math.min(candidateDelay, delay);
+                }
+                if (now - candidateSince >= candidateDelay) {
                     dark = !dark;
                     candidateSince = -1;
                 }
@@ -48,14 +60,22 @@ public final class AdaptiveContrast {
 
     public void reset() { initialized = false; candidateSince = -1; surface = null; }
 
-    public static double luminance(ByteBuffer rgba) {
-        int length = rgba.remaining();
-        if (length == 0 || length % 4 != 0) throw new IllegalArgumentException("Expected RGBA8 pixels");
-        double sum = 0;
-        for (int i = rgba.position(); i < rgba.limit(); i += 4)
-            sum += 0.2126 * LINEAR[rgba.get(i) & 255] + 0.7152 * LINEAR[rgba.get(i + 1) & 255]
+    private static double darkThreshold(Object surface) { return surface == null ? 0.70 : 0.30; }
+
+    /** Center detail drives the choice; the wider neighborhood damps texture noise. */
+    public static double luminance(ByteBuffer rgba, int size, int centerSize) {
+        if (size <= 0 || centerSize <= 0 || centerSize > size || (long) size * size * 4 != rgba.remaining())
+            throw new IllegalArgumentException("Expected square RGBA8 sample and contained center");
+        int start = (size - centerSize) / 2, end = start + centerSize;
+        double sum = 0, center = 0;
+        for (int y = 0; y < size; y++) for (int x = 0; x < size; x++) {
+            int i = rgba.position() + (y * size + x) * 4;
+            double value = 0.2126 * LINEAR[rgba.get(i) & 255] + 0.7152 * LINEAR[rgba.get(i + 1) & 255]
                     + 0.0722 * LINEAR[rgba.get(i + 2) & 255];
-        return sum / (length / 4);
+            sum += value;
+            if (x >= start && x < end && y >= start && y < end) center += value;
+        }
+        return 0.80 * center / (centerSize * centerSize) + 0.20 * sum / (size * size);
     }
 
     private static double linear(int value) {

@@ -45,8 +45,17 @@ public final class ContrastClientTest implements FabricClientGameTest {
                 context.waitTicks(35);
                 context.waitFor(c -> ClassicCrosshairResolver.resolve(c) == ClassicCrosshairType.BLOCK
                         && CrosshairBackground.color() != 0);
-                if (i == 1) context.waitFor(c -> CrosshairBackground.color() == AdaptiveContrast.DARK);
+                int expectedTone = i == 1 ? AdaptiveContrast.DARK : AdaptiveContrast.LIGHT;
+                context.waitFor(c -> CrosshairBackground.color() == expectedTone);
                 capturePair(context, labels[i]);
+                if (i > 0) {
+                    // Both a dark snow crosshair and a light foliage crosshair must settle to white sky.
+                    world.getServer().runCommand("tp @a 0.5 100 0.5 0 -80");
+                    expectTone(context, ClassicCrosshairType.DOT, AdaptiveContrast.LIGHT);
+                    screenshot(context, i == 1 ? "contrast-sky-from-snow" : "contrast-sky-from-leaves");
+                    world.getServer().runCommand("tp @a 0.5 100 0.5 0 0");
+                    expectTone(context, ClassicCrosshairType.BLOCK, expectedTone);
+                }
             }
             world.getServer().runCommand("fill -8 100 3 8 108 5 magma_block");
             context.waitTicks(25);
@@ -91,6 +100,8 @@ public final class ContrastClientTest implements FabricClientGameTest {
             });
             context.waitFor(c -> CrosshairBackground.color() != 0);
             world.getServer().runCommand("fill -8 100 3 8 107 5 stone");
+            expectTone(context, ClassicCrosshairType.BLOCK, AdaptiveContrast.LIGHT);
+            screenshot(context, "contrast-stone-after-snow");
             world.getServer().runCommand("gamemode survival @a");
             context.waitFor(c -> ClassicCrosshairResolver.resolve(c) == ClassicCrosshairType.ERROR
                     && CrosshairBackground.color() != 0);
@@ -102,11 +113,27 @@ public final class ContrastClientTest implements FabricClientGameTest {
                     && CrosshairBackground.color() != 0);
             context.waitTicks(8);
             screenshot(context, "adaptive-attack");
-            world.getServer().runCommand("tp @a 0.5 100 0.5 0 -70");
-            context.waitFor(c -> ClassicCrosshairResolver.resolve(c) == ClassicCrosshairType.DOT
-                    && CrosshairBackground.color() != 0);
-            context.waitTicks(5);
+            world.getServer().runCommand("tp @a 0.5 100 0.5 0 -80");
+            expectTone(context, ClassicCrosshairType.DOT, AdaptiveContrast.LIGHT);
             screenshot(context, "contrast-dot-sky");
+            world.getServer().runCommand("time set midnight");
+            context.waitTicks(10);
+            expectTone(context, ClassicCrosshairType.DOT, AdaptiveContrast.LIGHT);
+            screenshot(context, "contrast-dot-night-sky");
+
+            // MISS also describes visible terrain beyond interaction reach: it cannot mean "always white".
+            world.getServer().runCommand("time set noon");
+            world.getServer().runCommand("kill @e[type=minecraft:armor_stand]");
+            world.getServer().runCommand("fill -8 100 -8 8 108 6 air");
+            world.getServer().runCommand("fill -16 99 6 16 99 32 snow_block");
+            world.getServer().runCommand("tp @a 0.5 100 0.5 0 10");
+            context.waitFor(c -> c.hitResult != null
+                    && c.hitResult.getType() == net.minecraft.world.phys.HitResult.Type.MISS);
+            expectTone(context, ClassicCrosshairType.DOT, AdaptiveContrast.DARK);
+            screenshot(context, "contrast-dot-distant-snow");
+            world.getServer().runCommand("tp @a 0.5 100 0.5 0 -10");
+            expectTone(context, ClassicCrosshairType.DOT, AdaptiveContrast.LIGHT);
+            screenshot(context, "contrast-dot-horizon");
         } finally {
             context.runOnClient(c -> {
                 CrosshairOptions.setAdaptiveContrast(true);
@@ -119,7 +146,26 @@ public final class ContrastClientTest implements FabricClientGameTest {
             if (CrosshairBackground.color() != 0) throw new AssertionError("World exit kept sample");
         });
         org.slf4j.LoggerFactory.getLogger("crosshair-contrast-test").info(
-                "PASS: live GPU sampling, same-block high-contrast texture sweep, scene tone switch, inverse A/B, GUI 1/2/3, reload, F1, exit, all four states and interrupted transitions");
+                "PASS: live GPU sampling, same-block texture stability, light day/night sky from both tones, distant snow, snow-to-stone recovery, inverse A/B, GUI 1/2/3, reload, F1, exit, all four states and interrupted transitions");
+    }
+
+    private static void expectTone(ClientGameTestContext context, ClassicCrosshairType type, int tone) {
+        try {
+            context.waitFor(c -> ClassicCrosshairResolver.resolve(c) == type && CrosshairBackground.color() == tone);
+        } catch (AssertionError error) {
+            screenshot(context, "contrast-unexpected-tone");
+            String actual = context.computeOnClient(c -> "type=" + ClassicCrosshairResolver.resolve(c)
+                    + ", tone=" + Integer.toHexString(CrosshairBackground.color()) + ", hit=" + c.hitResult
+                    + ", pitch=" + c.player.getXRot());
+            throw new AssertionError("Expected " + type + " / " + Integer.toHexString(tone) + "; " + actual, error);
+        }
+        // Check again after fresh samples arrive; do not accept a matching color left over from the old view.
+        context.waitTicks(12);
+        context.runOnClient(c -> {
+            if (ClassicCrosshairResolver.resolve(c) != type || CrosshairBackground.color() != tone)
+                throw new AssertionError("Unstable " + type + " tone: expected " + Integer.toHexString(tone)
+                        + ", got " + Integer.toHexString(CrosshairBackground.color()));
+        });
     }
 
     private static void capturePair(ClientGameTestContext context, String name) {

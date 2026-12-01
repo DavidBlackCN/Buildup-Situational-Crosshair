@@ -76,9 +76,10 @@ public final class CrosshairBackground {
         }
         long now = System.nanoTime();
         if (inFlight || now < nextSample) return;
-        // Include neighboring texture details, not just the bright/dark texel under the center.
+        // Use the same center/neighborhood for every glyph, including during shape transitions.
         int size = Math.min(Math.min(width, height), Math.min(127, 31 * Math.max(1, guiScale)));
         if (size <= 0) return;
+        int centerSize = Math.min(size, 7 * Math.max(1, guiScale));
         long bytes = (long) size * size * 4;
         long ticket = generation;
         Object surface = null;
@@ -100,7 +101,7 @@ public final class CrosshairBackground {
                 // Minecraft invokes this fenced callback on the render thread after the copy completes.
                 try (var mapped = readback.map(true, false)) {
                     if (!closed && ticket == generation)
-                        latest = new Sample(ticket, now, AdaptiveContrast.luminance(mapped.data()), capturedSurface);
+                        latest = new Sample(ticket, now, AdaptiveContrast.luminance(mapped.data(), size, centerSize), capturedSurface);
                 } catch (RuntimeException ex) {
                     fail(ex);
                 } finally {

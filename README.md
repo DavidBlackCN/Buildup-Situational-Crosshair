@@ -1,6 +1,6 @@
 # Buildup Situational Crosshair
 
-Client-only Fabric mod for Minecraft **26.3**, version `0.1.0-adaptive-crosshair.1+mc26.3`.
+Client-only Fabric mod for Minecraft **26.3**, version `0.1.0-adaptive-crosshair.2+mc26.3`.
 No server installation is required. Core Reset replaces the previous expansion
 roadmap. All four Classic states use borderless adaptive light/dark rendering by
 default, with vanilla inversion available as a saved setting.
@@ -52,12 +52,18 @@ Resource reload refreshes the masks. Packs with non-15x15, colored/translucent
 pixels, missing shared centers or a non-single-pixel DOT render immediately
 without animation, preserving their selected textures.
 
-The rejected dark contour remains removed. Adaptive mode changes only the body
-color. It combines a larger background sample, temporal smoothing and stable tone
-selection on the same block face or entity to resist texture-driven flashes.
-Sustained extreme lighting changes can still change the tone. All four states and
-their transitions use the same color policy. Unsupported resources, unavailable
-or stale samples fall back to inversion. No outline, shadow or new artwork is added.
+Adaptive mode prefers a light crosshair, with a stronger light preference when
+aiming beyond nearby targets. Ordinary blue sky stays light; sustained bright
+backgrounds such as distant snow can still select a dark crosshair. The sample
+gives more weight to the area directly behind the crosshair and uses its wider
+surroundings to reduce texture-driven flashes. Target changes and severe brightness
+changes receive a faster response, while smaller changes on one surface need to
+persist before changing the tone. This avoids locking an old color onto a new target.
+
+All four shapes and their transitions share this policy. A single body color can
+still lose contrast where the crosshair spans sharply different backgrounds.
+Unsupported resources, unavailable or stale samples fall back to inversion.
+The original artwork stays borderless, without an added outline or shadow.
 
 ## Build and validation
 
@@ -74,8 +80,8 @@ Windows: use `gradlew.bat`. Output is in `build/libs/`. The client integration
 suite creates temporary worlds under `build/run/clientGameTest`; its classes and
 assets do not ship in the mod JAR. It checks actual native mining/item behavior
 and transformed HUD submissions. Automated tests do not replace manual visual
-and modpack acceptance. `build` runs deterministic transition contracts via
-`animationTest`; client tests also capture six transition galleries.
+and modpack acceptance. `build` runs deterministic animation and contrast checks
+via `animationTest` and `contrastTest`; client tests also capture six transition galleries.
 Development reports, validation screenshots and logs are kept in the workspace's
 `../docs/` directory, outside this Git repository. They are not shipped with the mod.
 
